@@ -1,0 +1,574 @@
+From 1f1d1c39d5aba8373d33d04e566a4804737e0501 Mon Sep 17 00:00:00 2001
+From: D313373 <d.1337.edu@gmail.com>
+Date: Tue, 13 Jan 2026 01:36:42 -0800
+Subject: [PATCH] Simulachrome: actor + dashboard playback
+
+---
+ chrome/browser/BUILD.gn                       |  4 +-
+ .../apps/app_service/publishers/BUILD.gn      | 23 ++++-
+ chrome/browser/resources/BUILD.gn             |  1 -
+ chrome/browser/ui/BUILD.gn                    |  4 +-
+ .../ui/browser_window/internal/BUILD.gn       |  4 +-
+ chrome/browser/ui/webui/BUILD.gn              |  2 +-
+ .../browser/ui/webui/chrome_web_ui_configs.cc |  2 -
+ .../webui/chrome_web_ui_controller_factory.cc | 36 +++----
+ chrome/browser/web_applications/BUILD.gn      |  6 ++
+ .../web_applications/app_service/BUILD.gn     |  1 +
+ chrome/common/chrome_features.cc              | 22 +++++
+ chrome/common/chrome_features.h               | 19 ++++
+ chrome/renderer/actor/click_dispatcher.cc     | 95 ++++++++++++++++++-
+ chrome/renderer/actor/type_tool.cc            | 20 +++-
+ content/browser/BUILD.gn                      |  4 +-
+ third_party/blink/renderer/core/BUILD.gn      |  2 +-
+ 16 files changed, 209 insertions(+), 36 deletions(-)
+
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 1c41bdd7cf67e..31e3a508dcb2b 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -16,7 +16,9 @@ import("//chrome/browser/downgrade/buildflags.gni")
+ import("//chrome/common/features.gni")
+ import("//chrome/common/request_header_integrity/buildflags.gni")
+ import("//chrome/services/speech/buildflags/buildflags.gni")
+-import("//chromeos/ash/components/assistant/assistant.gni")
++if (is_chromeos) {
++  import("//chromeos/ash/components/assistant/assistant.gni")
++}
+ import("//components/captive_portal/core/features.gni")
+ import("//components/compose/features.gni")
+ import("//components/enterprise/buildflags/buildflags.gni")
+diff --git a/chrome/browser/apps/app_service/publishers/BUILD.gn b/chrome/browser/apps/app_service/publishers/BUILD.gn
+index 3524e3a382a87..b0f232ec33f29 100644
+--- a/chrome/browser/apps/app_service/publishers/BUILD.gn
++++ b/chrome/browser/apps/app_service/publishers/BUILD.gn
+@@ -6,13 +6,31 @@ import("//extensions/buildflags/buildflags.gni")
+ 
+ assert(!is_android)
+ 
++source_set("app_publisher") {
++  sources = [
++    "app_publisher.cc",
++    "app_publisher.h",
++  ]
++
++  configs += [ "//build/config/compiler:wexit_time_destructors" ]
++
++  deps = [
++    "//base",
++    "//chrome/browser:browser_public_dependencies",
++    "//chrome/browser/apps/app_service",
++    "//components/services/app_service/public/cpp",
++  ]
++
++  if (is_chromeos) {
++    deps += [ "//extensions:extensions_browser_resources" ]
++  }
++}
++
+ # Concrete implementation of Publisher interface.
+ # Importantly this must not be depended on by app_service.
+ # The the dependency must be injected at earlier stage on runtime.
+ source_set("publishers") {
+   sources = [
+-    "app_publisher.cc",
+-    "app_publisher.h",
+     "extension_apps.cc",
+     "extension_apps.h",
+     "extension_apps_base.cc",
+@@ -32,6 +50,7 @@ source_set("publishers") {
+   deps = [
+     "//base",
+     "//chrome/browser:browser_public_dependencies",
++    ":app_publisher",
+     "//chrome/browser/apps/app_service",
+     "//chrome/browser/apps/app_service/app_icon",
+     "//chrome/browser/extensions",
+diff --git a/chrome/browser/resources/BUILD.gn b/chrome/browser/resources/BUILD.gn
+index 882eaf29cee47..ba68704ba46ff 100644
+--- a/chrome/browser/resources/BUILD.gn
++++ b/chrome/browser/resources/BUILD.gn
+@@ -80,7 +80,6 @@ group("resources") {
+       "support_tool:resources",
+       "tab_group_home:resources",
+       "tab_search:resources",
+-      "tab_strip_api:resources",
+       "web_app_internals:resources",
+       "webui_browser:resources",
+       "webui_gallery:resources",
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index 71b7390b38d13..25f2b31783b36 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -9,7 +9,9 @@ import("//build/config/ozone.gni")
+ import("//build/config/ui.gni")
+ import("//chrome/browser/buildflags.gni")
+ import("//chrome/common/features.gni")
+-import("//chromeos/ash/components/assistant/assistant.gni")
++if (is_chromeos) {
++  import("//chromeos/ash/components/assistant/assistant.gni")
++}
+ import("//components/compose/features.gni")
+ import("//components/enterprise/buildflags/buildflags.gni")
+ import("//components/lens/features.gni")
+diff --git a/chrome/browser/ui/browser_window/internal/BUILD.gn b/chrome/browser/ui/browser_window/internal/BUILD.gn
+index a88c4e6c1947a..cf819a97a2ea9 100644
+--- a/chrome/browser/ui/browser_window/internal/BUILD.gn
++++ b/chrome/browser/ui/browser_window/internal/BUILD.gn
+@@ -46,9 +46,9 @@ source_set("internal") {
+     deps += [
+       "//chrome/browser:global_features",
+       "//chrome/browser/actor/ui",
+-      "//chrome/browser/actor/ui/task_list_bubble:controller",
++      "//chrome/browser/actor/ui/task_list_bubble:controller_impl",
+       "//chrome/browser/autocomplete:aim_eligibility_service",
+-      "//chrome/browser/contextual_tasks:ui",
++      "//chrome/browser/contextual_tasks:ui_impl",
+       "//chrome/browser/devtools",
+       "//chrome/browser/extensions",
+       "//chrome/browser/lens/region_search",
+diff --git a/chrome/browser/ui/webui/BUILD.gn b/chrome/browser/ui/webui/BUILD.gn
+index f6fce987f2246..0bf7d96b956a7 100644
+--- a/chrome/browser/ui/webui/BUILD.gn
++++ b/chrome/browser/ui/webui/BUILD.gn
+@@ -65,7 +65,7 @@ source_set("configs") {
+       "//chrome/browser/ui/webui/color_pipeline_internals",
+       "//chrome/browser/ui/webui/infobar_internals",
+       "//chrome/browser/ui/webui/new_tab_footer",
+-      "//chrome/browser/ui/webui/privacy_sandbox",
++      "//chrome/browser/ui/webui/privacy_sandbox:mojo_bindings",
+       "//chrome/browser/ui/webui_browser",
+     ]
+ 
+diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+index b3aebfe2d347e..fa90eeff43a21 100644
+--- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
+@@ -104,7 +104,6 @@
+ #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_ui.h"
+ #include "chrome/browser/ui/webui/on_device_internals/on_device_internals_ui.h"
+ #include "chrome/browser/ui/webui/password_manager/password_manager_ui.h"
+-#include "chrome/browser/ui/webui/privacy_sandbox/base_dialog_ui.h"
+ #include "chrome/browser/ui/webui/privacy_sandbox/privacy_sandbox_dialog_ui.h"
+ #include "chrome/browser/ui/webui/profile_internals/profile_internals_ui.h"
+ #include "chrome/browser/ui/webui/search_engine_choice/search_engine_choice_ui.h"
+@@ -331,7 +330,6 @@ void RegisterChromeWebUIConfigs() {
+       std::make_unique<on_device_internals::OnDeviceInternalsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<PasswordManagerUIConfig>());
+   map.AddWebUIConfig(std::make_unique<PrivacySandboxDialogUIConfig>());
+-  map.AddWebUIConfig(std::make_unique<privacy_sandbox::BaseDialogUIConfig>());
+   map.AddWebUIConfig(
+       std::make_unique<commerce::ProductSpecificationsUIConfig>());
+   map.AddWebUIConfig(std::make_unique<ProfileInternalsUIConfig>());
+diff --git a/chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc b/chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc
+index 460da4acf3203..f88a0db3c3a2c 100644
+--- a/chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc
++++ b/chrome/browser/ui/webui/chrome_web_ui_controller_factory.cc
+@@ -396,81 +396,81 @@ base::RefCountedMemory* ChromeWebUIControllerFactory::GetFaviconResourceBytes(
+     return nullptr;
+   }
+ 
+-  if (page_url.host_piece() == chrome::kChromeUIComponentsHost) {
++  if (page_url.host() == chrome::kChromeUIComponentsHost) {
+     return ComponentsUI::GetFaviconResourceBytes(scale_factor);
+   }
+ 
+ #if BUILDFLAG(IS_WIN)
+-  if (page_url.host_piece() == chrome::kChromeUIConflictsHost) {
++  if (page_url.host() == chrome::kChromeUIConflictsHost) {
+     return ConflictsUI::GetFaviconResourceBytes(scale_factor);
+   }
+ #endif
+ 
+-  if (page_url.host_piece() == chrome::kChromeUICrashesHost) {
++  if (page_url.host() == chrome::kChromeUICrashesHost) {
+     return CrashesUI::GetFaviconResourceBytes(scale_factor);
+   }
+ 
+-  if (page_url.host_piece() == chrome::kChromeUIDashboardHost) {
++  if (page_url.host() == chrome::kChromeUIDashboardHost) {
+     return nullptr;  // Dashboard doesn't have a custom favicon
+   }
+ 
+-  if (page_url.host_piece() == chrome::kChromeUIFlagsHost) {
++  if (page_url.host() == chrome::kChromeUIFlagsHost) {
+     return FlagsUI::GetFaviconResourceBytes(scale_factor);
+   }
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+ #if !BUILDFLAG(IS_CHROMEOS)
+   // The chrome://apps page is not available on Android or ChromeOS.
+-  if (page_url.host_piece() == chrome::kChromeUIAppLauncherPageHost) {
++  if (page_url.host() == chrome::kChromeUIAppLauncherPageHost) {
+     return webapps::AppHomeUI::GetFaviconResourceBytes(scale_factor);
+   }
+ #endif  // !BUILDFLAG(IS_CHROMEOS)
+ 
+-  if (page_url.host_piece() == chrome::kChromeUINewTabPageHost) {
++  if (page_url.host() == chrome::kChromeUINewTabPageHost) {
+     return NewTabPageUI::GetFaviconResourceBytes(scale_factor);
+   }
+ 
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+-  if (page_url.host_piece() == chrome::kChromeUIWhatsNewHost) {
++  if (page_url.host() == chrome::kChromeUIWhatsNewHost) {
+     return WhatsNewUI::GetFaviconResourceBytes(scale_factor);
+   }
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+ 
+   // Bookmarks are part of NTP on Android.
+-  if (page_url.host_piece() == chrome::kChromeUIBookmarksHost) {
++  if (page_url.host() == chrome::kChromeUIBookmarksHost) {
+     return BookmarksUI::GetFaviconResourceBytes(scale_factor);
+   }
+ 
+-  if (page_url.host_piece() == chrome::kChromeUIHistoryHost) {
++  if (page_url.host() == chrome::kChromeUIHistoryHost) {
+     return HistoryUI::GetFaviconResourceBytes(scale_factor);
+   }
+ 
+-  if (page_url.host_piece() == password_manager::kChromeUIPasswordManagerHost) {
++  if (page_url.host() == password_manager::kChromeUIPasswordManagerHost) {
+     return PasswordManagerUI::GetFaviconResourceBytes(scale_factor);
+   }
+ 
+   // Android uses the native download manager.
+-  if (page_url.host_piece() == chrome::kChromeUIDownloadsHost) {
++  if (page_url.host() == chrome::kChromeUIDownloadsHost) {
+     return DownloadsUI::GetFaviconResourceBytes(scale_factor);
+   }
+ 
+   // Android doesn't use the Options/Settings pages.
+-  if (page_url.host_piece() == chrome::kChromeUISettingsHost) {
++  if (page_url.host() == chrome::kChromeUISettingsHost) {
+     return settings_utils::GetFaviconResourceBytes(scale_factor);
+   }
+ 
+-  if (page_url.host_piece() == chrome::kChromeUIManagementHost) {
++  if (page_url.host() == chrome::kChromeUIManagementHost) {
+     return ManagementUI::GetFaviconResourceBytes(scale_factor);
+   }
+ 
+   // Tab Search hosts the split tab NTP and so leveraging the NTP favicon.
+-  if (page_url.host_piece() == chrome::kChromeUITabSearchHost) {
++  if (page_url.host() == chrome::kChromeUITabSearchHost) {
+     return NewTabPageUI::GetFaviconResourceBytes(scale_factor);
+   }
+ 
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+     BUILDFLAG(IS_CHROMEOS)
+-  if (page_url.host_piece() == commerce::kChromeUICompareHost) {
++  if (page_url.host() == commerce::kChromeUICompareHost) {
+     return commerce::ProductSpecificationsUI::GetFaviconResourceBytes(
+         scale_factor);
+   }
+@@ -479,13 +479,13 @@ base::RefCountedMemory* ChromeWebUIControllerFactory::GetFaviconResourceBytes(
+ #endif  // !BUILDFLAG(IS_ANDROID)
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+-  if (page_url.host_piece() == chrome::kChromeUIExtensionsHost) {
++  if (page_url.host() == chrome::kChromeUIExtensionsHost) {
+     return extensions::ExtensionsUI::GetFaviconResourceBytes(scale_factor);
+   }
+ #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+-  if (page_url.host_piece() == chrome::kChromeUIOSSettingsHost) {
++  if (page_url.host() == chrome::kChromeUIOSSettingsHost) {
+     return settings_utils::GetFaviconResourceBytes(scale_factor);
+   }
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+diff --git a/chrome/browser/web_applications/BUILD.gn b/chrome/browser/web_applications/BUILD.gn
+index 375567914000b..40b23c6dac232 100644
+--- a/chrome/browser/web_applications/BUILD.gn
++++ b/chrome/browser/web_applications/BUILD.gn
+@@ -174,6 +174,12 @@ source_set("web_applications") {
+     "isolated_web_apps/update_manifest/update_manifest.h",
+     "isolated_web_apps/update_manifest/update_manifest_fetcher.cc",
+     "isolated_web_apps/update_manifest/update_manifest_fetcher.h",
++    "isolated_web_apps/window_management/isolated_web_apps_opened_tabs_counter_service.cc",
++    "isolated_web_apps/window_management/isolated_web_apps_opened_tabs_counter_service.h",
++    "isolated_web_apps/window_management/isolated_web_apps_opened_tabs_counter_service_delegate.cc",
++    "isolated_web_apps/window_management/isolated_web_apps_opened_tabs_counter_service_delegate.h",
++    "isolated_web_apps/window_management/isolated_web_apps_opened_tabs_counter_service_factory.cc",
++    "isolated_web_apps/window_management/isolated_web_apps_opened_tabs_counter_service_factory.h",
+     "isolated_web_apps/window_management/window_management_content_setting_observer.cc",
+     "isolated_web_apps/window_management/window_management_content_setting_observer.h",
+     "jobs/get_progressive_web_app_size_job.cc",
+diff --git a/chrome/browser/web_applications/app_service/BUILD.gn b/chrome/browser/web_applications/app_service/BUILD.gn
+index bb03263fddc96..c60a74a217d4a 100644
+--- a/chrome/browser/web_applications/app_service/BUILD.gn
++++ b/chrome/browser/web_applications/app_service/BUILD.gn
+@@ -26,6 +26,7 @@ source_set("app_service") {
+   deps = [
+     "//base",
+     "//chrome/browser/apps/app_service",
++    "//chrome/browser/apps/app_service/publishers:app_publisher",
+     "//chrome/browser/apps/app_service/app_icon",
+     "//chrome/browser/content_settings:content_settings_factory",
+     "//chrome/browser/profiles:profile",
+diff --git a/chrome/common/chrome_features.cc b/chrome/common/chrome_features.cc
+index 41adc489e21de..56b418adea9d6 100644
+--- a/chrome/common/chrome_features.cc
++++ b/chrome/common/chrome_features.cc
+@@ -473,6 +473,28 @@ const base::FeatureParam<base::TimeDelta> kGlicActorMoveBeforeClickDelay{
+     &kGlicActorMoveBeforeClick, "glic-actor-move-before-click-delay",
+     base::Milliseconds(5)};
+ 
++BASE_FEATURE(kGlicActorHumanizedClick, base::FEATURE_DISABLED_BY_DEFAULT);
++
++const base::FeatureParam<int> kGlicActorHumanizedClickMoveStepsMin{
++    &kGlicActorHumanizedClick, "glic-actor-humanized-click-move-steps-min", 7};
++const base::FeatureParam<int> kGlicActorHumanizedClickMoveStepsMax{
++    &kGlicActorHumanizedClick, "glic-actor-humanized-click-move-steps-max", 13};
++const base::FeatureParam<int> kGlicActorHumanizedClickPathJitterPx{
++    &kGlicActorHumanizedClick, "glic-actor-humanized-click-path-jitter-px", 2};
++const base::FeatureParam<int> kGlicActorHumanizedClickStartOffsetPx{
++    &kGlicActorHumanizedClick, "glic-actor-humanized-click-start-offset-px",
++    80};
++const base::FeatureParam<int> kGlicActorHumanizedClickMicroMoves{
++    &kGlicActorHumanizedClick, "glic-actor-humanized-click-micro-moves", 2};
++const base::FeatureParam<int> kGlicActorHumanizedClickMicroRadiusPx{
++    &kGlicActorHumanizedClick, "glic-actor-humanized-click-micro-radius-px",
++    4};
++const base::FeatureParam<base::TimeDelta>
++    kGlicActorHumanizedClickMoveToDownDelay{
++        &kGlicActorHumanizedClick,
++        "glic-actor-humanized-click-move-to-down-delay",
++        base::Milliseconds(8)};
++
+ // Controls whether the Glic's act-on-web capability is checked for managed
+ // trial clients.
+ BASE_FEATURE(kGlicActOnWebCapabilityForManagedTrials,
+diff --git a/chrome/common/chrome_features.h b/chrome/common/chrome_features.h
+index a7b0c353d50a9..dd1559f6fba44 100644
+--- a/chrome/common/chrome_features.h
++++ b/chrome/common/chrome_features.h
+@@ -352,6 +352,25 @@ BASE_DECLARE_FEATURE(kGlicActorMoveBeforeClick);
+ COMPONENT_EXPORT(CHROME_FEATURES)
+ extern const base::FeatureParam<base::TimeDelta> kGlicActorMoveBeforeClickDelay;
+ 
++COMPONENT_EXPORT(CHROME_FEATURES)
++BASE_DECLARE_FEATURE(kGlicActorHumanizedClick);
++
++COMPONENT_EXPORT(CHROME_FEATURES)
++extern const base::FeatureParam<int> kGlicActorHumanizedClickMoveStepsMin;
++COMPONENT_EXPORT(CHROME_FEATURES)
++extern const base::FeatureParam<int> kGlicActorHumanizedClickMoveStepsMax;
++COMPONENT_EXPORT(CHROME_FEATURES)
++extern const base::FeatureParam<int> kGlicActorHumanizedClickPathJitterPx;
++COMPONENT_EXPORT(CHROME_FEATURES)
++extern const base::FeatureParam<int> kGlicActorHumanizedClickStartOffsetPx;
++COMPONENT_EXPORT(CHROME_FEATURES)
++extern const base::FeatureParam<int> kGlicActorHumanizedClickMicroMoves;
++COMPONENT_EXPORT(CHROME_FEATURES)
++extern const base::FeatureParam<int> kGlicActorHumanizedClickMicroRadiusPx;
++COMPONENT_EXPORT(CHROME_FEATURES)
++extern const base::FeatureParam<base::TimeDelta>
++    kGlicActorHumanizedClickMoveToDownDelay;
++
+ COMPONENT_EXPORT(CHROME_FEATURES)
+ BASE_DECLARE_FEATURE(kGlicActOnWebCapabilityForManagedTrials);
+ 
+diff --git a/chrome/renderer/actor/click_dispatcher.cc b/chrome/renderer/actor/click_dispatcher.cc
+index c0637b7f31f5d..89d7d6c790c5b 100644
+--- a/chrome/renderer/actor/click_dispatcher.cc
++++ b/chrome/renderer/actor/click_dispatcher.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/renderer/actor/click_dispatcher.h"
+ 
++#include <algorithm>
++#include <cmath>
+ #include <utility>
+ 
+ #include "base/check.h"
+@@ -13,6 +15,7 @@
+ #include "base/location.h"
+ #include "base/memory/raw_ref.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/rand_util.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/task_runner.h"
+ #include "base/time/time.h"
+@@ -26,6 +29,7 @@
+ #include "third_party/blink/public/common/input/web_mouse_event.h"
+ #include "third_party/blink/public/platform/web_input_event_result.h"
+ #include "third_party/blink/public/web/web_widget.h"
++#include "ui/gfx/geometry/point_f.h"
+ #include "ui/events/base_event_utils.h"
+ #include "ui/latency/latency_info.h"
+ 
+@@ -36,6 +40,33 @@ using ::blink::WebLocalFrame;
+ using ::blink::WebMouseEvent;
+ using ::blink::WebWidget;
+ 
++namespace {
++
++double EaseInOut(double t) {
++  if (t <= 0.0)
++    return 0.0;
++  if (t >= 1.0)
++    return 1.0;
++  return (t < 0.5) ? (2.0 * t * t)
++                   : (1.0 - std::pow(-2.0 * t + 2.0, 2.0) / 2.0);
++}
++
++gfx::PointF JitteredPoint(const gfx::PointF& p, int jitter_px) {
++  if (jitter_px <= 0)
++    return p;
++  const float jx = static_cast<float>(base::RandDouble() * 2.0 * jitter_px -
++                                      jitter_px);
++  const float jy = static_cast<float>(base::RandDouble() * 2.0 * jitter_px -
++                                      jitter_px);
++  return gfx::PointF(p.x() + jx, p.y() + jy);
++}
++
++gfx::PointF ClampToNonNegative(const gfx::PointF& p) {
++  return gfx::PointF(std::max(0.0f, p.x()), std::max(0.0f, p.y()));
++}
++
++}  // namespace
++
+ ClickDispatcher::ClickDispatcher(
+     WebMouseEvent::Button button,
+     int count,
+@@ -45,7 +76,69 @@ ClickDispatcher::ClickDispatcher(
+     : target_(target), tool_(tool), on_complete_(std::move(on_complete)) {
+   WebWidget* widget = target.GetWidget(*tool_);
+   CHECK(widget);
+-  if (base::FeatureList::IsEnabled(features::kGlicActorMoveBeforeClick)) {
++
++  if (base::FeatureList::IsEnabled(features::kGlicActorHumanizedClick)) {
++    const int steps_min = features::kGlicActorHumanizedClickMoveStepsMin.Get();
++    const int steps_max = features::kGlicActorHumanizedClickMoveStepsMax.Get();
++    const int jitter_px = features::kGlicActorHumanizedClickPathJitterPx.Get();
++    const int start_offset =
++        features::kGlicActorHumanizedClickStartOffsetPx.Get();
++    const int micro_moves = features::kGlicActorHumanizedClickMicroMoves.Get();
++    const int micro_radius =
++        features::kGlicActorHumanizedClickMicroRadiusPx.Get();
++
++    const int steps = std::max(
++        1, base::RandInt(std::min(steps_min, steps_max),
++                         std::max(steps_min, steps_max)));
++    const gfx::PointF end = ClampToNonNegative(target.widget_point);
++    gfx::PointF start = end;
++    if (start_offset > 0) {
++      start = gfx::PointF(
++          end.x() + static_cast<float>(base::RandInt(-start_offset, start_offset)),
++          end.y() + static_cast<float>(base::RandInt(-start_offset, start_offset)));
++      start = ClampToNonNegative(start);
++    }
++
++    for (int i = 1; i <= steps; ++i) {
++      const double t = static_cast<double>(i) / steps;
++      const double et = EaseInOut(t);
++      gfx::PointF p(static_cast<float>(start.x() + (end.x() - start.x()) * et),
++                    static_cast<float>(start.y() + (end.y() - start.y()) * et));
++      p = ClampToNonNegative(JitteredPoint(p, jitter_px));
++      WebMouseEvent mouse_move(WebInputEvent::Type::kMouseMove,
++                               WebInputEvent::kNoModifiers,
++                               ui::EventTimeForNow());
++      mouse_move.button = WebMouseEvent::Button::kNoButton;
++      mouse_move.SetPositionInWidget(p);
++      widget->HandleInputEvent(
++          blink::WebCoalescedInputEvent(mouse_move, ui::LatencyInfo()));
++    }
++
++    for (int i = 0; i < std::max(0, micro_moves); ++i) {
++      gfx::PointF p = end;
++      if (micro_radius > 0) {
++        p = gfx::PointF(
++            end.x() + static_cast<float>(base::RandInt(-micro_radius, micro_radius)),
++            end.y() + static_cast<float>(base::RandInt(-micro_radius, micro_radius)));
++      }
++      p = ClampToNonNegative(p);
++      WebMouseEvent mouse_move(WebInputEvent::Type::kMouseMove,
++                               WebInputEvent::kNoModifiers,
++                               ui::EventTimeForNow());
++      mouse_move.button = WebMouseEvent::Button::kNoButton;
++      mouse_move.SetPositionInWidget(p);
++      widget->HandleInputEvent(
++          blink::WebCoalescedInputEvent(mouse_move, ui::LatencyInfo()));
++    }
++
++    base::TimeDelta delay =
++        features::kGlicActorHumanizedClickMoveToDownDelay.Get();
++    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE,
++        base::BindOnce(&ClickDispatcher::DoMouseDown,
++                       weak_ptr_factory_.GetWeakPtr(), button, count, target),
++        delay);
++  } else if (base::FeatureList::IsEnabled(features::kGlicActorMoveBeforeClick)) {
+     WebMouseEvent mouse_move(WebInputEvent::Type::kMouseMove,
+                              WebInputEvent::kNoModifiers,
+                              ui::EventTimeForNow());
+diff --git a/chrome/renderer/actor/type_tool.cc b/chrome/renderer/actor/type_tool.cc
+index e5d783a39737d..6cbf4c0c03d1e 100644
+--- a/chrome/renderer/actor/type_tool.cc
++++ b/chrome/renderer/actor/type_tool.cc
+@@ -549,7 +549,10 @@ void TypeTool::OnFocusingClickComplete(ToolFinishedCallback callback,
+     journal_->Log(
+         task_id_, "TypeTool::Execute::FocusElementEditable",
+         JournalDetailsBuilder().Add("focus", focused_element).Build());
+-    PrepareTargetForMode(*focused_frame, action_->mode);
++    if (!(action_->text.empty() &&
++          action_->mode != mojom::TypeAction::Mode::kDeleteExisting)) {
++      PrepareTargetForMode(*focused_frame, action_->mode);
++    }
+   } else {
+     if (focused_element) {
+       journal_->Log(
+@@ -573,10 +576,17 @@ void TypeTool::OnFocusingClickComplete(ToolFinishedCallback callback,
+   // Empty text is used to simulate clearing the existing text with Backspace.
+   if (action_->text.empty()) {
+     can_simulate_typing = true;
+-    key_sequence_.reserve(action_->follow_by_enter ? 2 : 1);
+-    key_sequence_.push_back(GetBackspaceKeyParams());
+-    if (action_->follow_by_enter) {
+-      key_sequence_.push_back(GetEnterKeyParams());
++    if (action_->mode == mojom::TypeAction::Mode::kDeleteExisting) {
++      key_sequence_.reserve(action_->follow_by_enter ? 2 : 1);
++      key_sequence_.push_back(GetBackspaceKeyParams());
++      if (action_->follow_by_enter) {
++        key_sequence_.push_back(GetEnterKeyParams());
++      }
++    } else {
++      key_sequence_.reserve(action_->follow_by_enter ? 1 : 0);
++      if (action_->follow_by_enter) {
++        key_sequence_.push_back(GetEnterKeyParams());
++      }
+     }
+   } else {
+     // Reserve two space per letter in text in case of composition keys.
+diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
+index 8ebd3cb7772bb..956ea036d06a6 100644
+--- a/content/browser/BUILD.gn
++++ b/content/browser/BUILD.gn
+@@ -9,7 +9,9 @@ import("//build/config/features.gni")
+ import("//build/config/linux/pangocairo/pangocairo.gni")
+ import("//build/config/ozone.gni")
+ import("//build/config/ui.gni")
+-import("//chromeos/ash/components/assistant/assistant.gni")
++if (is_chromeos) {
++  import("//chromeos/ash/components/assistant/assistant.gni")
++}
+ import("//components/viz/common/debugger/viz_debugger.gni")
+ import("//content/browser/devtools/features.gni")
+ import("//content/common/features.gni")
+diff --git a/third_party/blink/renderer/core/BUILD.gn b/third_party/blink/renderer/core/BUILD.gn
+index 92ad295b03a89..e26d164a8abee 100644
+--- a/third_party/blink/renderer/core/BUILD.gn
++++ b/third_party/blink/renderer/core/BUILD.gn
+@@ -10,7 +10,7 @@ import("//build/config/python.gni")
+ import("//build/config/ui.gni")
+ import("//build/nocompile.gni")
+ import("//build/toolchain/toolchain.gni")
+-import("//content/common/features.gni")
++import("//content/public/common/features.gni")
+ import("//media/media_options.gni")
+ import("//printing/buildflags/buildflags.gni")
+ import("//testing/libfuzzer/fuzzer_test.gni")
+-- 
+2.50.1 (Apple Git-155)
+

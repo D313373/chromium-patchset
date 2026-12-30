@@ -1,0 +1,45 @@
+{
+  "actions": [
+    {
+      "action": "listen",
+      "comment": "Self-test: fires on the current count so the trigger path can be watched. Stop it after one run.",
+      "contextUrl": "https://merchantsky.online/shop",
+      "nonCritical": false,
+      "params": {
+        "autoRefresh": true,
+        "captureVariable": "product_count",
+        "condition": "text_contains",
+        "executionFrequencyMs": 60000,
+        "extremeEvasion": false,
+        "locators": [
+          {
+            "type": "TEXT_CONTENT",
+            "value": "products"
+          },
+          {
+            "type": "CSS_SELECTOR",
+            "value": "p.product-list__total-count"
+          }
+        ],
+        "onMatchScriptId": "merchantsky_newest_click",
+        "refreshJitter": true,
+        "text": "\\b34 products\\b",
+        "textUseRegex": true,
+        "timeout_ms": 15000,
+        "triggerThrottleMs": 5000
+      }
+    }
+  ],
+  "created_at": "2026-12-29T06:30:00Z",
+  "id": "merchantsky_listener_selftest",
+  "kind": "listener",
+  "name": "MerchantSky: listener self-test (fires on 34)",
+  "schema_version": "1.0.0",
+  "settings": {},
+  "settingsOverrides": {
+    "runListenersInHeadlessMode": true
+  },
+  "startUrl": "https://merchantsky.online/shop",
+  "updated_at": "2026-12-29T06:30:00Z",
+  "url_contexts": []
+}
