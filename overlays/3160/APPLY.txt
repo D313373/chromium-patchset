@@ -1,0 +1,60 @@
+Apply 3160 (Windows headless/listener work merged onto 3159):
+
+  After overlays through 3159:
+
+    rsync -a overlays/3160/chrome/ "$CHROMIUM_SRC/chrome/"
+    rsync -a overlays/3160/components/ "$CHROMIUM_SRC/components/"
+    rsync -a overlays/3160/content/ "$CHROMIUM_SRC/content/"
+    rsync -a overlays/3160/services/ "$CHROMIUM_SRC/services/"
+
+  63 full files, LF line endings. patches/3160-*.patch is the same change
+  as a diff against main through 3159.
+
+What it merges:
+  The Windows tree was built on 3157 plus part of 3158 (request action),
+  not on 3159. These four files were three-way merged with main
+  (ancestor = their state after patches 3147-3155):
+    chrome/browser/resources/dashboard/dashboard_resources.grd
+    chrome/browser/ui/webui/dashboard/BUILD.gn
+    chrome/browser/ui/webui/dashboard/dashboard_ui_message_handler.cc
+    chrome/browser/ui/webui/dashboard/dashboard_ui_message_handler.h
+  Main's scrape CSV handlers, Chrome profile import, Ollama model list,
+  listener detach and ated_* resources are kept. Traffic handlers and
+  3158 build entries that both sides had added are kept once.
+
+  Every other file is the Windows version: main had not changed it since
+  the Windows tree's copy, or the Windows copy is newer
+  (headless_investigation_service.cc and script_store.h are newer than
+  main's 3147/3150 versions).
+
+  Main kept over Windows: click_handler.h (Windows only lacked a comment),
+  recorder_controller.cc (Windows had a stopgap for an older
+  dashboard.mojom).
+
+Known gaps (already present in main before 3160, not introduced by it):
+  Main's 3158/3159 code references files that were never pushed to this
+  repository. They must be captured from the Mac tree:
+    chrome/browser/ui/webui/dashboard/auth_state_signals.{h,cc}
+    chrome/browser/ui/webui/dashboard/bot_challenge_url.{h,cc}
+    chrome/browser/ui/webui/dashboard/chrome_profile_importer.{h,cc}
+    chrome/browser/ui/webui/dashboard/listener_watch_controller.{h,cc}
+    chrome/browser/ui/webui/dashboard/runtime_builtins.{h,cc}
+    chrome/browser/ui/webui/dashboard/scrape_data_store.{h,cc}
+    chrome/browser/ui/webui/dashboard/startup_agent_launcher.{h,cc}
+    chrome/browser/resources/dashboard/agent/ated_roadmap.js
+    chrome/browser/resources/dashboard/agent/ated_schema.json
+    chrome/browser/resources/dashboard/agent/ated_troubleshooting_roadmap.json
+    chrome/browser/resources/dashboard/agent/script_collections.js
+    chrome/browser/simulachrome/planned_action_unittest.cc
+    chrome/browser/simulachrome/planned_action_runner_unittest.cc
+    ListenerManager::DetachDashboard() in listener_manager.{h,cc}
+  The Windows tree has older copies of some of these; they are left out
+  so this overlay cannot overwrite newer Mac copies. Compiling the merged
+  dashboard_ui_message_handler.cc on Windows fails only on these:
+  ListenerManager::DetachDashboard and the newer scrape_data_store API
+  (ResolveScrapeParentDir, DefaultScrapeParentDir,
+  ListScrapeCsvFilesBlocking, ReadScrapeCsvBlocking,
+  DeleteScrapeCsvBlocking).
+
+If the Mac tree has unpushed edits to any of the 63 files, three-way merge
+them instead of rsyncing over them.
